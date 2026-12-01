@@ -51,8 +51,9 @@ Deploying repos have `.github/workflows/deploy*.yml` (or `publish.yml` for a rep
 
 ## Branches, merging and PRs
 
-- **`main` is the default branch.** A repo has a `dev` branch only when it deploys a staging site from it; then Renovate targets `dev` (`baseBranchPatterns`) and changes reach `main` through a dev → main PR.
-- **Squash merges only**, and branches are deleted on merge: `gh api repos/<repo> --jq '[.allow_squash_merge, .allow_merge_commit, .allow_rebase_merge, .delete_branch_on_merge]'` is `[true, false, false, true]`.
+- **`main` is the default branch.** A repo has a `dev` branch only when it deploys a staging site from it. Then every change lands on `dev` (Renovate too, through `baseBranchPatterns`) and reaches `main` only through a dev → main promotion PR. No paired PRs to both branches.
+- **Squash merges**, and branches are deleted on merge: `gh api repos/<repo> --jq '[.allow_squash_merge, .allow_merge_commit, .allow_rebase_merge, .delete_branch_on_merge]'` is `[true, false, false, true]`.
+- **Promotions use a merge commit:** a repo with `dev` also allows merge commits (`[true, true, false, true]`), for the dev → main PR only. A squashed promotion never moves the branches' merge-base, so `dev` and `main` drift and later changes conflict. The deploy on `main` reads every commit the promotion brings, and the biggest bump wins.
 - **No stale branches:** every branch other than `main` and `dev` has an open PR.
 - **PR titles are conventional commits with a gitmoji shortcode:** `feat: :sparkles: …`, `fix: :bug: …`, `build(deps): :package: …`. The squash commit is the title, and the deploy reads it for the version.
 - **Renovate:** `renovate.json` extends `github>n9d0g/baseline` and adds only repo-specific rules. Dependabot security alerts are on.
