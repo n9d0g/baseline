@@ -1,0 +1,157 @@
+name: Notify Discord
+description: >-
+  Posts a deploy's outcome to Discord: success with the version and a link to
+  the site, or the first step that failed. Run it last, with `if: always()`.
+  Skips quietly when the webhook isn't set.
+
+inputs:
+  webhook-url:
+    description: The Discord webhook (a secret).
+    required: true
+  site-name:
+    required: true
+  site-url:
+    required: true
+  steps:
+    description: >-
+      The deploy's steps in pipeline order, one "Label=outcome" per line
+      (e.g. "Build=${{ steps.build.outcome }}"). The first failure is named.
+    required: true
+  deployed:
+    description: The outcome of the step that makes the deploy live; 'success' means deployed.
+    required: true
+  job-status:
+    default: ${{ job.status }}
+  version:
+    description: The version action's `version` output.
+    default: ""
+  new-version:
+    description: The version action's `new` output.
+    default: ""
+  released:
+    description: The release step's outcome.
+    default: ""
+  fields:
+    description: Extra embed fields, a JSON array of {name, value, inline}.
+    default: "[]"
+  token:
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DISCORD_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        SITE_NAME: ${{ inputs.site-name }}
+        DEPLOY_URL: ${{ inputs.site-url }}
+        STEPS: ${{ inputs.steps }}
+        OUTCOME_DEPLOY: ${{ inputs.deployed }}
+        JOB_STATUS: ${{ inputs.job-status }}
+        VERSION: ${{ inputs.version }}
+        NEW_VERSION: ${{ inputs.new-version }}
+        OUTCOME_RELEASE: ${{ inputs.released }}
+        EXTRA_FIELDS: ${{ inputs.fields }}
+        COMMITS_JSON: ${{ toJSON(github.event.commits) }}
+        COMPARE_URL: ${{ github.event.compare }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+          echo "The Discord webhook is not set, skipping notification."
+          exit 0
+        fi
+
+        BRANCH="${GITHUB_REF#refs/heads/}"
+        REPO_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+        RUN_URL="${REPO_URL}/actions/runs/${GITHUB_RUN_ID}"
+        COMMIT_URL="${REPO_URL}/commit/${GITHUB_SHA}"
+        SHORT_SHA="${GITHUB_SHA::7}"
+        TIMESTAMP=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+        # The first step that failed, in pipeline order.
+        FAILED_AT=""
+        while IFS='=' read -r label outcome; do
+          [ -n "$label" ] || continue
+          if [ "$outcome" = "failure" ]; then FAILED_AT="$label"; break; fi
+        done <<< "$STEPS"
+
+        if [ "$OUTCOME_DEPLOY" = "success" ]; then
+          OUTCOME="success"
+        elif [ -n "$FAILED_AT" ]; then
+          OUTCOME="failure"
+        else
+          OUTCOME="$JOB_STATUS"
+        fi
+
+        case "$OUTCOME" in
+          success) TITLE="🚀 ${SITE_NAME} deployed successfully"; COLOR=5763719; TITLE_URL="$DEPLOY_URL" ;;
+          failure) TITLE="❌ ${SITE_NAME} deployment failed at ${FAILED_AT}"; COLOR=15548997; TITLE_URL="$RUN_URL" ;;
+          *) TITLE="⚠️ ${SITE_NAME} deployment ${OUTCOME}"; COLOR=16705372; TITLE_URL="$RUN_URL" ;;
+        esac
+
+        # Commits in this push, newest first (fall back to HEAD if the payload has none).
+        COMMITS=$(jq -r '
+          if type == "array" and length > 0 then
+            length as $n
+            | (.[-10:] | reverse
+               | map("[`\(.id[0:7])`](\(.url)) \(.message | split("\n")[0] | .[0:72]) — \(.author.username // .author.name)")
+               | join("\n"))
+              + (if $n > 10 then "\n…and \($n - 10) more" else "" end)
+          else empty end' <<< "$COMMITS_JSON" 2>/dev/null || true)
+        if [ -z "$COMMITS" ]; then
+          COMMITS="[\`${SHORT_SHA}\`](${COMMIT_URL}) $(git log -1 --pretty=%s | cut -c1-72)"
+        fi
+
+        # The version now live: new in this deploy, or unchanged.
+        VERSION_TEXT=""
+        if [ -n "$NEW_VERSION" ] && [ "$OUTCOME_RELEASE" = "success" ]; then
+          VERSION_TEXT="[v${NEW_VERSION}](${REPO_URL}/releases/tag/v${NEW_VERSION})"
+        elif [ -n "$VERSION" ] && [ -z "$NEW_VERSION" ]; then
+          VERSION_TEXT="v${VERSION} (no new version)"
+        fi
+
+        DURATION=""
+        STARTED_AT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at 2>/dev/null || true)
+        if [ -n "$STARTED_AT" ]; then
+          ELAPSED=$(( $(date +%s) - $(date -d "$STARTED_AT" +%s) ))
+          DURATION="$((ELAPSED / 60))m $((ELAPSED % 60))s"
+        fi
+
+        PAYLOAD=$(jq -n \
+          --arg title "$TITLE" --arg title_url "$TITLE_URL" --argjson color "$COLOR" \
+          --arg commits "$COMMITS" --arg branch "$BRANCH" --arg sha "$SHORT_SHA" \
+          --arg commit_url "$COMMIT_URL" --arg actor "$GITHUB_ACTOR" --arg duration "$DURATION" \
+          --arg failed_at "$FAILED_AT" --argjson extra "${EXTRA_FIELDS:-[]}" \
+          --arg run_number "$GITHUB_RUN_NUMBER" --arg timestamp "$TIMESTAMP" \
+          --arg outcome "$OUTCOME" --arg site_url "$DEPLOY_URL" --arg run_url "$RUN_URL" \
+          --arg compare_url "$COMPARE_URL" --arg version "$VERSION_TEXT" \
+          '{
+            embeds: [{
+              title: $title, url: $title_url, color: $color, description: $commits,
+              fields: (
+                [
+                  {name: "Branch", value: ("`" + $branch + "`"), inline: true},
+                  {name: "Commit", value: ("[`" + $sha + "`](" + $commit_url + ")"), inline: true},
+                  {name: "Triggered by", value: $actor, inline: true}
+                ]
+                + (if $version != "" then [{name: "Version", value: $version, inline: true}] else [] end)
+                + (if $failed_at != "" then [{name: "Failed at", value: $failed_at, inline: true}] else [] end)
+                + (if $duration != "" then [{name: "Duration", value: $duration, inline: true}] else [] end)
+                + ($extra | map(select(.value != "")))
+              ),
+              footer: {text: ("Run #" + $run_number)},
+              timestamp: $timestamp
+            }],
+            components: [{
+              type: 1,
+              components: (
+                (if $outcome == "success" then [{type: 2, style: 5, label: "🌐 Visit site", url: $site_url}] else [] end)
+                + [{type: 2, style: 5, label: "📋 Workflow run", url: $run_url}]
+                + (if $compare_url != "" then [{type: 2, style: 5, label: "🔍 View changes", url: $compare_url}] else [] end)
+              )
+            }]
+          }')
+
+        # with_components lets a plain webhook send link buttons
+        curl -fsS -H "Content-Type: application/json" -X POST -d "$PAYLOAD" \
+          "${DISCORD_WEBHOOK_URL}?with_components=true"

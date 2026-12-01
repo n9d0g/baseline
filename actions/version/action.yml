@@ -1,0 +1,58 @@
+name: Version
+description: >-
+  The version this push releases: the last v* tag, bumped as the push's
+  conventional commits ask (next-version.ts). Nothing to release (chore,
+  docs…) keeps the current version; a commit already tagged (a re-run) keeps
+  its version. Writes the version into package.json so the build can show it.
+  Needs Node on the PATH (setup-vp) and a checkout with the origin remote.
+
+inputs:
+  package-json:
+    description: The package.json to write the version into ('' to skip).
+    default: package.json
+
+outputs:
+  version:
+    description: The version this deploy runs as.
+    value: ${{ steps.version.outputs.version }}
+  new:
+    description: The new version, or '' when nothing is released.
+    value: ${{ steps.version.outputs.new }}
+  notes:
+    description: The new Release's notes (one line per commit), or ''.
+    value: ${{ steps.version.outputs.notes }}
+
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      env:
+        COMMITS_JSON: ${{ toJSON(github.event.commits) }}
+        PACKAGE_JSON: ${{ inputs.package-json }}
+      run: |
+        TAGS=$(git ls-remote --tags origin 'v*')
+        HERE=$(awk -v sha="$GITHUB_SHA" '$1 == sha { sub("refs/tags/v", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<< "$TAGS" | head -1)
+        LAST=$(sed -nE 's#.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$TAGS" | sort -V | tail -1)
+        LAST=${LAST:-0.0.0}
+        if [ -n "$HERE" ]; then
+          VERSION="$HERE"; NEW=""
+        else
+          MESSAGES=$(jq -c 'if type == "array" and length > 0 then map(.message) else empty end' <<< "$COMMITS_JSON" 2>/dev/null || true)
+          [ -n "$MESSAGES" ] || MESSAGES=$(git log -1 --format=%B | jq -Rs '[.]')
+          NEW=$(node "$GITHUB_ACTION_PATH/next-version.ts" "$LAST" <<< "$MESSAGES")
+          VERSION="${NEW:-$LAST}"
+        fi
+        if [ -n "$PACKAGE_JSON" ] && [ -f "$PACKAGE_JSON" ]; then
+          sed -i -E 's/^(  "version": )"[^"]*"/\1"'"$VERSION"'"/' "$PACKAGE_JSON"
+        fi
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        echo "new=${NEW}" >> "$GITHUB_OUTPUT"
+        if [ -n "$NEW" ]; then
+          NOTES=$(jq -r 'if type == "array" and length > 0 then map("- " + (.message | split("\n")[0])) | join("\n") else empty end' <<< "$COMMITS_JSON" 2>/dev/null || true)
+          [ -n "$NOTES" ] || NOTES="- $(git log -1 --format=%s)"
+          { echo "notes<<RELEASE_NOTES_END"; echo "$NOTES"; echo "RELEASE_NOTES_END"; } >> "$GITHUB_OUTPUT"
+          echo "Releases v${NEW} (after v${LAST})." | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "No new version: stays v${VERSION}." | tee -a "$GITHUB_STEP_SUMMARY"
+        fi
