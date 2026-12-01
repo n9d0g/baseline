@@ -4,7 +4,7 @@ description: >-
   the GitHub Release vX.Y.Z on the deployed commit, then bumps package.json on
   top of the branch as it is now (another PR may have merged meanwhile).
   Pushes with the built-in token don't start another deploy. Needs
-  `contents: write`.
+  `contents: write` and Node on the PATH (setup-vp).
 
 inputs:
   version:
@@ -41,7 +41,7 @@ runs:
         for _ in 1 2 3; do
           git fetch --depth=1 origin "$BRANCH"
           git checkout -f -B release FETCH_HEAD
-          sed -i -E 's/^(  "version": )"[^"]*"/\1"'"$VERSION"'"/' "$PACKAGE_JSON"
+          node "$GITHUB_ACTION_PATH/../version/set-version.ts" "$PACKAGE_JSON" "$VERSION"
           git diff --quiet && exit 0 # already bumped
           git commit -am "chore: release ${VERSION}"
           git push origin "HEAD:${BRANCH}" && exit 0
