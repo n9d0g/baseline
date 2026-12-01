@@ -127,6 +127,7 @@ runs:
           --arg outcome "$OUTCOME" --arg site_url "$DEPLOY_URL" --arg run_url "$RUN_URL" \
           --arg compare_url "$COMPARE_URL" --arg version "$VERSION_TEXT" \
           '{
+            allowed_mentions: {parse: []},
             embeds: [{
               title: $title, url: $title_url, color: $color, description: $commits,
               fields: (
