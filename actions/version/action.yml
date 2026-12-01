@@ -44,7 +44,7 @@ runs:
           VERSION="${NEW:-$LAST}"
         fi
         if [ -n "$PACKAGE_JSON" ] && [ -f "$PACKAGE_JSON" ]; then
-          sed -i -E 's/^(  "version": )"[^"]*"/\1"'"$VERSION"'"/' "$PACKAGE_JSON"
+          node "$GITHUB_ACTION_PATH/../version/set-version.ts" "$PACKAGE_JSON" "$VERSION"
         fi
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         echo "new=${NEW}" >> "$GITHUB_OUTPUT"
