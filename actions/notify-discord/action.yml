@@ -15,13 +15,14 @@ inputs:
   steps:
     description: >-
       The deploy's steps in pipeline order, one "Label=outcome" per line
-      (e.g. "Build=${{ steps.build.outcome }}"). The first failure is named.
+      (e.g. "Build=" followed by that step's outcome). The first failure is named.
     required: true
   deployed:
     description: The outcome of the step that makes the deploy live; 'success' means deployed.
     required: true
   job-status:
-    default: ${{ job.status }}
+    description: The job's status (pass job.status); used when no step failed and nothing deployed.
+    default: ""
   version:
     description: The version action's `version` output.
     default: ""
@@ -86,7 +87,7 @@ runs:
         case "$OUTCOME" in
           success) TITLE="🚀 ${SITE_NAME} deployed successfully"; COLOR=5763719; TITLE_URL="$DEPLOY_URL" ;;
           failure) TITLE="❌ ${SITE_NAME} deployment failed at ${FAILED_AT}"; COLOR=15548997; TITLE_URL="$RUN_URL" ;;
-          *) TITLE="⚠️ ${SITE_NAME} deployment ${OUTCOME}"; COLOR=16705372; TITLE_URL="$RUN_URL" ;;
+          *) TITLE="⚠️ ${SITE_NAME} deployment ${OUTCOME:-did not finish}"; COLOR=16705372; TITLE_URL="$RUN_URL" ;;
         esac
 
         # Commits in this push, newest first (fall back to HEAD if the payload has none).
