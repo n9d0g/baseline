@@ -64,7 +64,9 @@ jobs:
         if: inputs.e2e
         env:
           BROWSERS: ${{ inputs.e2e-browsers }}
-        run: vp exec playwright install --with-deps $BROWSERS
+        run: |
+          read -ra list <<< "$BROWSERS"
+          vp exec playwright install --with-deps "${list[@]}"
 
       - name: End-to-end tests
         if: inputs.e2e
