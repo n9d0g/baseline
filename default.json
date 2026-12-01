@@ -1,9 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Shared Renovate settings for n9d0g's code repos: one grouped PR a month, majors on their own, security fixes any time, nothing auto-merged.",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
   "timezone": "America/Toronto",
-  "schedule": ["* 0-5 1 * *"],
+  "schedule": [
+    "* 0-5 1 * *"
+  ],
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
   "automerge": false,
@@ -13,28 +18,55 @@
   "semanticCommitScope": "deps",
   "commitMessagePrefix": "build(deps): :package:",
   "commitMessageAction": "update",
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["* 0-5 1 * *"]
+    "schedule": [
+      "* 0-5 1 * *"
+    ]
   },
   "packageRules": [
     {
       "description": "Every patch and minor update in one monthly PR.",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "lockFileMaintenance"],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "lockFileMaintenance"
+      ],
       "groupName": "non-major dependencies",
       "groupSlug": "non-major"
     },
     {
       "description": "Majors get their own PR so they can be reviewed against the changelog.",
-      "matchUpdateTypes": ["major"],
-      "labels": ["dependencies", "major"]
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "labels": [
+        "dependencies",
+        "major"
+      ]
+    },
+    {
+      "description": "pnpm refuses versions published in the last day, so wait that long before proposing them.",
+      "matchDatasources": [
+        "npm"
+      ],
+      "minimumReleaseAge": "1 day"
     }
   ],
   "vulnerabilityAlerts": {
     "enabled": true,
-    "schedule": ["at any time"],
-    "labels": ["dependencies", "security"]
+    "schedule": [
+      "at any time"
+    ],
+    "labels": [
+      "dependencies",
+      "security"
+    ]
   },
   "osvVulnerabilityAlerts": true
 }
