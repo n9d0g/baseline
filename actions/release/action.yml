@@ -1,0 +1,50 @@
+name: Release
+description: >-
+  Run once the deploy is live, so a version always means "this ran". Creates
+  the GitHub Release vX.Y.Z on the deployed commit, then bumps package.json on
+  top of the branch as it is now (another PR may have merged meanwhile).
+  Pushes with the built-in token don't start another deploy. Needs
+  `contents: write`.
+
+inputs:
+  version:
+    description: The new version (the version action's `new` output).
+    required: true
+  notes:
+    description: The Release notes (the version action's `notes` output).
+    required: true
+  branch:
+    description: The branch to push the package.json bump to.
+    default: main
+  package-json:
+    description: The package.json to bump ('' to skip the bump).
+    default: package.json
+  token:
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        NOTES: ${{ inputs.notes }}
+        BRANCH: ${{ inputs.branch }}
+        PACKAGE_JSON: ${{ inputs.package-json }}
+      run: |
+        gh release create "v${VERSION}" --target "$GITHUB_SHA" --title "v${VERSION}" --notes "$NOTES"
+
+        [ -n "$PACKAGE_JSON" ] || exit 0
+        git config user.name "github-actions[bot]"
+        git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+        for _ in 1 2 3; do
+          git fetch --depth=1 origin "$BRANCH"
+          git checkout -f -B release FETCH_HEAD
+          sed -i -E 's/^(  "version": )"[^"]*"/\1"'"$VERSION"'"/' "$PACKAGE_JSON"
+          git diff --quiet && exit 0 # already bumped
+          git commit -am "chore: release ${VERSION}"
+          git push origin "HEAD:${BRANCH}" && exit 0
+          sleep 5
+        done
+        echo "::warning::Couldn't push the package.json bump; the next release sets it."

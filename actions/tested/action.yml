@@ -1,0 +1,53 @@
+name: Already tested?
+description: >-
+  Says whether a passing PR CI run (the shared ci.yml) already tested exactly
+  this code (the same git tree), so a deploy can skip check and test. If the
+  PR's CI is still running, waits up to 3 minutes for it. Needs
+  `actions: read` and `pull-requests: read`.
+
+inputs:
+  ci-workflow:
+    description: The file name of the repo's CI workflow.
+    default: ci.yml
+  token:
+    description: A token that can read Actions artifacts and pull requests.
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "'true' when check and test can be skipped."
+    value: ${{ steps.tested.outputs.skip }}
+
+runs:
+  using: composite
+  steps:
+    - id: tested
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CI_WORKFLOW: ${{ inputs.ci-workflow }}
+      run: |
+        TREE=$(git rev-parse 'HEAD^{tree}')
+        tested() {
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=tested-tree-${TREE}" \
+            --jq '[.artifacts[] | select(.expired | not)] | length' || echo 0
+        }
+        FOUND=$(tested)
+        if [ "${FOUND:-0}" = 0 ]; then
+          PR_TIP=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '.[0].head.sha // empty' || true)
+          RUN=$( [ -n "$PR_TIP" ] && gh run list --repo "$GITHUB_REPOSITORY" --workflow "$CI_WORKFLOW" --commit "$PR_TIP" \
+            --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty' || true)
+          if [ -n "$RUN" ]; then
+            echo "Waiting for the PR's CI run ${RUN} to finish…"
+            timeout 180 gh run watch --repo "$GITHUB_REPOSITORY" "$RUN" --interval 10 > /dev/null || true
+            FOUND=$(tested)
+          fi
+        fi
+        if [ "${FOUND:-0}" -gt 0 ]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "Check and test skipped: PR CI already passed on this exact code (tree ${TREE::7})." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        fi

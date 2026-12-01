@@ -1,0 +1,88 @@
+# The pull request check every repo runs. A repo's own .github/workflows/ci.yml
+# calls it:
+#
+#   on:
+#     pull_request:
+#       branches: [main]
+#   concurrency:
+#     group: ci-${{ github.event.pull_request.number }}
+#     cancel-in-progress: true
+#   permissions:
+#     contents: read
+#   jobs:
+#     check:
+#       uses: n9d0g/baseline/.github/workflows/ci.yml@main
+#
+# It runs the repo's `check` and `test` scripts (and `test:e2e` when asked),
+# then records the git tree it tested, so the deploy after a squash merge can
+# skip testing the same code again (actions/tested).
+name: CI
+
+on:
+  workflow_call:
+    inputs:
+      e2e:
+        description: Also run the `test:e2e` script, with Playwright's browsers installed.
+        type: boolean
+        default: false
+      e2e-browsers:
+        description: The Playwright browsers `test:e2e` needs.
+        type: string
+        default: chromium
+      env:
+        description: Extra environment for every step, one KEY=value per line (placeholders only, never secrets).
+        type: string
+        default: ""
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Extra environment
+        if: inputs.env != ''
+        env:
+          EXTRA_ENV: ${{ inputs.env }}
+        run: printf '%s\n' "$EXTRA_ENV" >> "$GITHUB_ENV"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version-file: ".node-version"
+          cache: true
+
+      - name: Check
+        run: vp run check
+
+      - name: Test
+        run: vp run test
+
+      - name: Install Playwright browsers
+        if: inputs.e2e
+        env:
+          BROWSERS: ${{ inputs.e2e-browsers }}
+        run: |
+          read -ra list <<< "$BROWSERS"
+          vp exec playwright install --with-deps "${list[@]}"
+
+      - name: End-to-end tests
+        if: inputs.e2e
+        run: vp run test:e2e
+
+      # Only reached when everything above passed.
+      - name: Name the tested code
+        id: tested
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested-commit.txt"
+
+      # The artifact's name is the record; the file only says which commit.
+      - name: Record the tested code
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-tree-${{ steps.tested.outputs.tree }}
+          path: ${{ runner.temp }}/tested-commit.txt
+          retention-days: 7
