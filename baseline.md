@@ -35,7 +35,7 @@ The same name does the same thing everywhere. A repo adds its own scripts with o
 
 ## Deploys
 
-Deploying repos have `.github/workflows/deploy*.yml` running on push to the deployed branches, one at a time and never cancelled, in this order:
+Deploying repos have `.github/workflows/deploy*.yml` (or `publish.yml` for a repo that publishes on a schedule) running on push to the deployed branches, one at a time and never cancelled, in this order:
 
 1. `n9d0g/baseline/actions/tested@main`, then check and test only when it says they weren't already tested
 2. `n9d0g/baseline/actions/version@main` (on `main` only)
